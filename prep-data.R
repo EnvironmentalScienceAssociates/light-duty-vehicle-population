@@ -26,7 +26,7 @@ prep_census <- function(
     )
 }
 
-county_popest = prep_census(
+county_popest <- prep_census(
   "/2010-2019/counties/totals/co-est2019-alldata.csv"
 ) |>
   bind_rows(
@@ -38,7 +38,7 @@ saveRDS(county_popest, file.path("data", "county_popest.rds"))
 
 # https://www.energy.ca.gov/files/zev-and-infrastructure-stats-data
 # file will change annually in April or May and the url will need to be updated
-ld_file = file.path("data", "Vehicle_Population.xlsx")
+ld_file <- file.path("data", "Vehicle_Population.xlsx")
 if (!file.exists(ld_file)) {
   download.file(
     "https://www.energy.ca.gov/filebrowser/download/9606?fid=9606",
@@ -47,7 +47,7 @@ if (!file.exists(ld_file)) {
   )
 }
 
-ft_lev = c(
+ft_lev <- c(
   "Battery Electric (BEV)",
   "Plug-in Hybrid (PHEV)",
   "Fuel Cell (FCEV)",
@@ -57,7 +57,7 @@ ft_lev = c(
   "Other"
 )
 
-zip_pop = readxl::read_xlsx(
+zip_pop <- readxl::read_xlsx(
   file.path("data", "Vehicle_Population.xlsx"),
   sheet = "ZIP"
 ) |>
@@ -70,7 +70,7 @@ zip_pop = readxl::read_xlsx(
   )
 saveRDS(zip_pop, file.path("data", "zip_pop.rds"))
 
-county_pop = readxl::read_xlsx(
+county_pop <- readxl::read_xlsx(
   file.path("data", "Vehicle_Population.xlsx"),
   sheet = "County"
 ) |>
@@ -93,37 +93,39 @@ file.remove(ld_file)
 
 # Spatial -----------------------------------------------------------------
 
-# https://gis.data.ca.gov/datasets/CALFIRE-Forestry::california-incorporated-cities-1/about
-cities = read_sf(
-  "https://egis.fire.ca.gov/arcgis/rest/services/FRAP/Incorp/FeatureServer/0/query?outFields=*&where=1%3D1&f=geojson"
+# https://gis.data.ca.gov/datasets/California::california-cities-and-identifiers/about
+# (CAL FIRE Incorp service now requires a token)
+# OFFSHORE IS NULL drops the coastal/bay water polygons
+cities <- read_sf(
+  "https://services3.arcgis.com/uknczv4rpevve42E/arcgis/rest/services/California_Cities_and_Identifiers_Blue_Version_view/FeatureServer/2/query?outFields=*&where=OFFSHORE%20IS%20NULL&f=geojson"
 ) |>
   st_make_valid()
 
-city_sf = cities |>
-  select(objectid = OBJECTID, city = CITY, county = COUNTY) |>
+city_sf <- cities |>
+  select(objectid = OBJECTID, city = CDTFA_CITY, county = CDTFA_COUNTY) |>
   mutate(county = sub(" County", "", county))
 
 # https://gis.data.ca.gov/datasets/California::california-county-boundaries-and-identifiers/about
-counties = read_sf(
+counties <- read_sf(
   "https://services3.arcgis.com/uknczv4rpevve42E/arcgis/rest/services/California_County_Boundaries_and_Identifiers_Blue_Version_view/FeatureServer/1/query?outFields=*&where=1%3D1&f=geojson"
 ) |>
   st_make_valid()
 
-county_sf_tmp = counties |>
+county_sf_tmp <- counties |>
   select(objectid = OBJECTID, county = CDT_NAME_SHORT)
 
 # https://gis.data.ca.gov/datasets/f7afe55481244706903fbe6be5e986d3_0/about
 # unfortunately, wasn't able to read this from the API without crashing R
 # resorted to downloading from the link above and placing in data folder
-zip_codes = read_sf(
+zip_codes <- read_sf(
   file.path(
     "data",
-    "USA_ZIP_Code_Areas_anaylsis_-8030337519481127108.geojson"
+    "USA_ZIP_Code_Areas_anaylsis_-2038637554534254722.geojson"
   )
 ) |>
   st_make_valid()
 
-zip_sf_tmp = zip_codes |>
+zip_sf_tmp <- zip_codes |>
   select(objectid = OBJECTID, zip = ZIP_CODE)
 
 # # not all zip codes are geographically based (e.g., PO boxes, military installations)
@@ -178,23 +180,29 @@ to_sqmi <- function(x) {
 }
 
 intersects <- function(x, y, x_col, y_col) {
+  # project to CA Albers (equal area) so GEOS is used instead of s2,
+  # which errors on degenerate edges in the source polygons
+  x <- st_make_valid(st_transform(x, 3310))
+  y <- st_make_valid(st_transform(y, 3310))
   # st_intersection for finding overlap is slow so using st_intersects first
-  inter = st_intersects(x, y)
-  out = list()
+  inter <- st_intersects(x, y)
+  out <- list()
   cli::cli_progress_bar("Finding intersections...", total = nrow(x))
   for (i in 1:nrow(x)) {
     cli::cli_progress_update()
-    x_sub = x[i, ]
-    y_sub = y[inter[[i]], ]
-    if (nrow(y_sub) > 0) {
-      y_val = y_sub[[y_col]]
-      st_int = st_intersection(x_sub, y_sub)
-      area_inter = to_sqmi(st_area(st_int))
+    x_sub <- x[i, ]
+    y_sub <- y[inter[[i]], ]
+    # st_intersects includes polygons that only touch x; st_intersection
+    # drops some of those, so take y values from st_int to keep lengths aligned
+    st_int <- if (nrow(y_sub) > 0) st_intersection(x_sub, y_sub) else y_sub
+    if (nrow(st_int) > 0) {
+      y_val <- st_int[[y_col]]
+      area_inter <- to_sqmi(st_area(st_int))
     } else {
-      y_val = NA
-      area_inter = 0
+      y_val <- NA
+      area_inter <- 0
     }
-    out[[i]] = data.frame(
+    out[[i]] <- data.frame(
       c1 = x_sub[[x_col]],
       c2 = y_val,
       area_sqmi = to_sqmi(st_area(x_sub)),
@@ -205,26 +213,26 @@ intersects <- function(x, y, x_col, y_col) {
   out
 }
 
-county_city = bind_rows(intersects(county_sf_tmp, city_sf, "county", "city"))
+county_city <- bind_rows(intersects(county_sf_tmp, city_sf, "county", "city"))
 
-county_inc = county_city |>
+county_inc <- county_city |>
   group_by(county, area_sqmi) |>
-  summarise(area_inter = round(sum(area_inter, na.rm = TRUE), 1)) |>
-  mutate(area_sqmi = round(area_sqmi, 1))
+  # areas not rounded here; tiny zip codes round to 0 (Inf per sq. mi.)
+  summarise(area_inter = sum(area_inter, na.rm = TRUE))
 
-county_sf = left_join(county_sf_tmp, county_inc) |>
+county_sf <- left_join(county_sf_tmp, county_inc) |>
   rmapshaper::ms_simplify()
 saveRDS(county_sf, file.path("data", "county_sf.rds"))
 
-zip_city = bind_rows(intersects(zip_sf_tmp, city_sf, "zip", "city")) |>
+zip_city <- bind_rows(intersects(zip_sf_tmp, city_sf, "zip", "city")) |>
   arrange(zip, area_inter)
 
-zip_inc = zip_city |>
+zip_inc <- zip_city |>
   group_by(zip, area_sqmi) |>
-  summarise(area_inter = round(sum(area_inter, na.rm = TRUE), 1)) |>
-  mutate(area_sqmi = round(area_sqmi, 1))
+  # areas not rounded here; tiny zip codes round to 0 (Inf per sq. mi.)
+  summarise(area_inter = sum(area_inter, na.rm = TRUE))
 
-zip_sf = left_join(zip_sf_tmp, zip_inc) |>
+zip_sf <- left_join(zip_sf_tmp, zip_inc) |>
   rmapshaper::ms_simplify()
 saveRDS(zip_sf, file.path("data", "zip_sf.rds"))
 

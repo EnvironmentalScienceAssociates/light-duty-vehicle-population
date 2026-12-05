@@ -193,7 +193,8 @@ function(input, output, session) {
       left_join(pop, by = input$map_filter) |>
       filter(count > 0) |>
       mutate(
-        per_sqmi = count / area_sqmi,
+        # guard against zero area (Inf breaks colorNumeric)
+        per_sqmi = if_else(area_sqmi > 0, count / area_sqmi, NA_real_),
         popup = paste0(
           "<strong>",
           top_row(input$map_filter, .data[[input$map_filter]]),
@@ -226,10 +227,10 @@ function(input, output, session) {
         " per sq. mi.<br>",
         "<strong>Area</strong><br>",
         "Total: ",
-        area_sqmi,
+        round(area_sqmi, 1),
         " sq. mi.<br>",
         "Incorporated: ",
-        area_inter,
+        round(area_inter, 1),
         " sq. mi."
       )
     )
@@ -303,6 +304,9 @@ function(input, output, session) {
 
     # only remap when dfx has data
     req(nrow(dfx) > 0)
+    # colorNumeric needs at least one finite value; also skips the brief
+    # moment when resp_map is per_capita but the zip layer is shown
+    req(any(is.finite(dfx[[input$resp_map]])))
 
     proxy |>
       addPolygons(
